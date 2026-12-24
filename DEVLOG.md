@@ -5,36 +5,43 @@
 约定：
 
 - 新记录追加在文件顶部（最新在前），不覆盖历史。
+- 条目标题用 `## YYYY-MM-DD (序号) — 一句话标题`，同一天按 `(1)` `(2)` 递增、新条目在最上；格式与维护规则见 `.qoder/rules/devlog.md`（可用 `/devlog` 或 `devlog.mjs` 写入与校验）。
 - 上游同步必须写明合并区间（`<old>..<new>`）与提交数。
 - 只记录事实与结论，不搬运大段代码；文件用仓库相对路径。
 - 每条至少覆盖：做了什么、上游新增了什么、冲突如何解决、经验教训、待办。
-- **本文件对外可见**（随 `local` 推到个人 fork），写法遵守 `.qoder/rules/privacy-redaction.md`：不写绝对路径、具体应用名与可执行文件路径、进程标识/PID、硬件型号、精确 OS 构建号与账号信息；但错误码、状态位、时序与耗时照旧保留。
+- **本文件对外可见**（随 `local` 推个人 fork），写法遵守 `.qoder/rules/privacy-redaction.md`：不写绝对路径、具体应用名与可执行文件路径、进程标识/PID、硬件型号、精确 OS 构建号与账号信息；但错误码、状态位、时序与耗时照旧保留。
 
 ---
 
-## 2026-12-23 · 初始化 fork 二开环境
+## 2026-12-23 (1) — 初始化 fork 二开环境
 
+### 调整
 - 远端：`origin` = MLeft/freefall（个人 fork），`upstream` = walidboulanouar/freefall（原作）。
 - 分支：`main` 只镜像 `upstream/main`（只快进，跟踪 `upstream/main`，与 `upstream/main` 同为 `29eb69b`）；`local` = 唯一开发分支，已 `git push -u origin local`（起点 `29eb69b`，无本地改动）。
-- 本地约定：`.qoder/rules/branch-strategy.md`、`.qoder/rules/privacy-redaction.md`、`.qoder/scripts/promote-install.ps1`、`.qoder/skills/freefall-local-build-install/SKILL.md`；`.qoder/` 已写入 `.git/info/exclude`。
+- 本地约定：`.qoder/rules/branch-strategy.md`、`.qoder/rules/privacy-redaction.md`、`.qoder/rules/devlog.md`、`.qoder/scripts/promote-install.ps1`、`.qoder/skills/freefall-local-build-install/SKILL.md`；`.qoder/` 已写入 `.git/info/exclude`。
 - 构建与安装（Windows 开发机，Git Bash，本机无 `make`）：
   - brain：`.venv`（`uv venv --python 3.12` + `uv pip install -e ".[dev]"`，editable，直接跑 `src/freefall`，改源码只需重启 brain）；
   - Windows client：`rustup run 1.98.1 cargo build --locked --release --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-windows` → `clients/target/release/freefall-windows.exe`（固定工具链 1.98.1，经 rsproxy 镜像安装）；
   - 开发运行副本：`.qoder/run/freefall/`（`bin/freefall-windows.exe` 由提升脚本镜像 + `logs/`）；本机另有系统级安装副本（只读，提升脚本永不触碰）；
   - 提升：`pwsh -NoProfile -File .qoder/scripts/promote-install.ps1 [-NoStart] [-Port 8766]`：只停自有进程（`clients/target` 或运行副本下的 client、非安装副本路径且命令行匹配 `-m freefall.cli serve --port <Port>` 的 python）→ 复制 client 并校验哈希 → 起 dev brain → `--fake` 冒烟；端口被非开发进程占用时明确报错；
   - 本地 Web 控制台（loopback 8768）路径改为可配置（`FREEFALL_DEV_ROOT` / `FREEFALL_HOME` / `FREEFALL_PY` / `FREEFALL_CLIENT_EXE`），默认指向开发副本：brain 由控制台从仓库 `.venv` 拉起（loopback 8766），连接自检用运行副本里的 client。
-- 验证：
-  - brain：pytest `7032 passed / 120 skipped / 2 failed`（约 14.6 分钟，离线）。两个失败均为本机 Windows 环境问题、与本次改动无关且复现稳定：`tests/test_ptt_overlay_fits.py::test_overlay_limit_matches_the_app`（中文 Windows 默认 GBK 读 UTF-8 源码抛 `UnicodeDecodeError`，`PYTHONUTF8=1` 下通过）；`tests/test_acting_lock.py::test_another_process_holds_it_until_it_dies`（Windows 杀进程后 `msvcrt.locking` 字节锁释放有毫秒级余迟，手工复现等 ~0.5s 后即可获取）。
-  - client：`cargo test --locked -p freefall-windows`（`FREEFALL_PYTHON` 指向仓库 `.venv`）`7 passed / 0 failed`。
-  - 提升冒烟：运行副本 client `--fake --brain ws://127.0.0.1:8766/v1/session` 退出码 0；控制台 `/api/brain/restart` 返回 `listening=true`、`/api/test` 退出码 0；brain 日志显示 `venv .../.venv` 与 `brain listening on ws://127.0.0.1:8766/v1/session`。
-- 经验教训：
-  - `git fetch upstream main:main` 在 `main` 被检出时会被拒绝（`refusing to fetch into branch ... checked out`），先切到 `local` 再快进镜像；
-  - Windows venv 的 `.venv\Scripts\python.exe` 是启动器，会再拉起 base Python 子进程，按进程判断归属要看命令行（`-m freefall.cli serve --port <port>`）而不能只看进程路径；
-  - 本机 8765 / 8767 已被其它程序占用，开发 brain 用 loopback 8766；
-  - rustup 默认源下载极慢，用 `RUSTUP_DIST_SERVER=https://rsproxy.cn` 安装固定工具链；
-  - 系统级安装副本对当前用户不可写，提升目标放在仓库内 `.qoder/run/freefall`。
 - 上游新增：无（本次未合并上游，`local` 与 `upstream/main` 同为 `29eb69b`）。
 - 待办：无。后续上游同步与构建按 `.qoder/skills/freefall-local-build-install/SKILL.md` 流程执行。
+
+### 涉及文件
+- `DEVLOG.md`（新增）、`.qoder/rules/branch-strategy.md`、`.qoder/rules/privacy-redaction.md`、`.qoder/rules/devlog.md`、`.qoder/scripts/promote-install.ps1`、`.qoder/skills/freefall-local-build-install/SKILL.md`（`.qoder/` 下文件均为本地约定，不入库）
+
+### 踩坑记录
+- **`git fetch upstream main:main` 在 `main` 被检出时被拒**：先切到 `local` 再快进镜像（`refusing to fetch into branch ... checked out`）。
+- **Windows venv 的 `.venv\Scripts\python.exe` 是启动器**：会再拉起 base Python 子进程，按进程判断归属要看命令行（`-m freefall.cli serve --port <port>`）而不能只看进程路径。
+- **本机 8765 / 8767 已被其它程序占用**：开发 brain 用 loopback 8766。
+- **rustup 默认源下载极慢**：用 `RUSTUP_DIST_SERVER=https://rsproxy.cn` 安装固定工具链。
+- **系统级安装副本对当前用户不可写**：提升目标放在仓库内 `.qoder/run/freefall`。
+
+### 验证
+- brain：pytest `7032 passed / 120 skipped / 2 failed`（约 14.6 分钟，离线）。两个失败均为本机 Windows 环境问题、与本次改动无关且复现稳定：`tests/test_ptt_overlay_fits.py::test_overlay_limit_matches_the_app`（中文 Windows 默认 GBK 读 UTF-8 源码抛 `UnicodeDecodeError`，`PYTHONUTF8=1` 下通过）；`tests/test_acting_lock.py::test_another_process_holds_it_until_it_dies`（Windows 杀进程后 `msvcrt.locking` 字节锁释放有毫秒级余迟，手工复现等 ~0.5s 后即可获取）。
+- client：`cargo test --locked -p freefall-windows`（`FREEFALL_PYTHON` 指向仓库 `.venv`）`7 passed / 0 failed`。
+- 提升冒烟：运行副本 client `--fake --brain ws://127.0.0.1:8766/v1/session` 退出码 0；控制台 `/api/brain/restart` 返回 `listening=true`、`/api/test` 退出码 0；brain 日志显示 `venv .../.venv` 与 `brain listening on ws://127.0.0.1:8766/v1/session`。
 
 ---
 
