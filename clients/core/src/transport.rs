@@ -221,11 +221,17 @@ pub struct WsTransport {
     close_reason: Option<String>,
 }
 
+/// A stalled brain must not block a send, and with it a stop, for ever.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
 impl WsTransport {
     pub fn connect(url: &str, timeout: Duration) -> Result<Self, String> {
         let addr = loopback_addr(url)?;
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
+        stream
+            .set_write_timeout(Some(WRITE_TIMEOUT))
+            .map_err(|e| e.to_string())?;
         let mut pipe = Pipe::new(stream).map_err(|e| e.to_string())?;
         pipe.block_until = Some(deadline_after(timeout));
         let (mut ws, _resp) = tungstenite::client::client(url, pipe).map_err(|e| format!("handshake failed: {e}"))?;

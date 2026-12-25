@@ -7,6 +7,7 @@ WebSocket like the macOS app does.
 ```
 freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
                  [--mode dry-run|background|guide] [--private APP] [--seconds N]
+freefall-windows --live [--live-provider SPEC] [--mode dry-run|background|guide] [--private APP]
 freefall-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
 
@@ -42,6 +43,53 @@ session:
 ```powershell
 $env:CARGO_TARGET_DIR = "C:\ft"
 ```
+
+## Live mode (`--live`)
+
+`--live` keeps one session open instead of running a single `--text` task. The
+client streams microphone audio (PCM16, 24 kHz, mono, 20 ms chunks) and a
+screen frame about once a second to the brain, and the brain's Live agent
+hears, watches and acts through the same safety gate and the same mode rules
+as a typed task. Text transcripts are printed; the agent's voice is not played
+(`live.start` always sends `speak: false`).
+
+- **Consent.** A real Live run prints what is shared (screen scope, the open
+  microphone, the brain, the possible forwarding to the Live model) and needs
+  a typed `y` on a terminal, or `--yes`. Without a terminal it refuses. The
+  microphone opens only after the brain has acknowledged Live, never before.
+- **Microphone.** The default Windows recording device, captured with WASAPI in
+  shared mode; Windows converts the mix to 16-bit 24 kHz mono
+  (`AUTOCONVERTPCM`). No default recording device, or no audio within 5 seconds,
+  is an error; the session does not fall back to screen only.
+- **Modes.** Dry-run and guide post nothing. Background needs `--private APP`.
+  Drive stays refused. `--live` cannot be combined with `--text` or `--seconds`.
+- **Provider.** `--live-provider SPEC` is passed to the brain (for example
+  `qwen:qwen3.8-omni-flash-realtime`); without it the brain's configured Live
+  model is used. The model's API key is read by the brain from its environment,
+  never by this client. `--live-provider fake-live` is shorthand for the offline
+  scripted provider `fake:fixture`.
+- **Output.** `live.state`, `live.activity` and final `live.transcript` lines,
+  plus the command results and `say:` lines of the agent. Text from the brain is
+  stripped of control characters. Audio, screen contents and provider error
+  bodies are never printed.
+- **Stop.** Esc twice ends the session: the microphone stops first, then
+  `live.stop` goes to the brain. Closing the terminal or killing the client
+  closes the connection and the brain stops Live too. If the screen capture
+  ends (the bound target app closes, or the capture guard trips) Live ends at
+  once instead of listening on with no screen.
+
+```
+freefall-windows --live --mode dry-run
+freefall-windows --live --mode background --private notepad
+freefall-windows --live --fake --live-provider fake-live --brain ws://127.0.0.1:PORT/v1/session
+```
+
+`--fake` replaces only this client's screen, input and microphone. `fake-live`
+replaces only the brain's Live model. A normally configured brain can still call
+its configured grounder and decider, so for a fully offline run start the brain
+with `python clients/scripts/fake_brain.py --live-provider fake:fixture --data-dir .scratch/fake-brain-live`
+(it prints the port) and pass its URL with `--brain`. `tests/live_e2e.rs` runs
+that end to end against the real brain when `FREEFALL_PYTHON` is set.
 
 ## What each part does
 

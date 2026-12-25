@@ -206,26 +206,24 @@ pub fn run_with(client_name: &str, a: &Args, backends: Backends, hooks: RunHooks
     Ok(lines)
 }
 
-/// [`run_with`] that hands each line to `output` as it comes, so command
-/// results and replies stay visible even when the task fails.
-pub fn run_with_output(
+/// Build the session client for `a`: scope (full screen or the bound Private
+/// target), transport to the brain and the user-input monitor. The caller runs
+/// `start()` and owns the rest of the lifecycle. `live` advertises the Live
+/// capability.
+pub fn connect_client(
     client_name: &str,
     a: &Args,
     backends: Backends,
-    mut hooks: RunHooks,
-    mut output: impl FnMut(String),
-) -> Result<(), String> {
-    // Don't submit a task the client would abandon at once.
-    if a.text.is_some() && a.seconds == 0 {
-        return Err(TASK_TIMEOUT.into());
-    }
+    hooks: &mut RunHooks,
+    live: bool,
+) -> Result<Client<WsTransport>, String> {
     let mut cfg = ClientConfig::new(client_name);
     // A brain this launch started proves its token before anything is sent
     // (Session::start fails otherwise); any other brain is named unverified.
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
-    let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
     cfg.hide_password_managers = !a.show_password_managers;
+    cfg.live = live;
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -246,7 +244,25 @@ pub fn run_with_output(
     }
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
-    c.set_user_monitor(hooks.user_events);
+    c.set_user_monitor(std::mem::replace(&mut hooks.user_events, Box::new(Vec::new)));
+    Ok(c)
+}
+
+/// [`run_with`] that hands each line to `output` as it comes, so command
+/// results and replies stay visible even when the task fails.
+pub fn run_with_output(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
+    mut hooks: RunHooks,
+    mut output: impl FnMut(String),
+) -> Result<(), String> {
+    // Don't submit a task the client would abandon at once.
+    if a.text.is_some() && a.seconds == 0 {
+        return Err(TASK_TIMEOUT.into());
+    }
+    let mut c = connect_client(client_name, a, backends, &mut hooks, false)?;
+    let verified = c.cfg.owner_token.is_some();
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
